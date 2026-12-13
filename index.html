@@ -603,7 +603,8 @@ function renderReg(pop) {
   const T = cartTotal(), cnt = S.cart.reduce((a, c) => a + c.qty, 0);
   const gl = ev.gifts || [], gd = giftDone(ev), gp = gl.filter(g => !gd[g.id] && g.name);
   const giftBox = gl.length ? `<div class="gifts"><div class="gh"><b>渡す人</b><span class="lead">渡した ${gl.length - gp.length}／${gl.length}人</span>${gp.length ? `<button class="tbtn" data-act="giftOpen">${S.giftOpen ? "閉じる" : `まだの${gp.length}人を出す`}</button>` : ""}</div>
-    ${S.giftOpen && gp.length ? `<div class="chips">${gp.map(g => `<button data-act="gift" data-id="${g.id}">${esc(g.name)}<small>${esc(g.kind)}</small></button>`).join("")}</div>` : ""}${gp.length ? "" : `<span class="lead">全員に渡しました</span>`}</div>` : "";
+    ${S.giftOpen && gp.length ? `<div class="chips">${gp.map(g => `<button data-act="gift" data-id="${g.id}">${esc(g.name)}<small>${esc(g.kind)}</small></button>`).join("")}</div>` : ""}${gp.length ? "" : `<span class="lead">全員に渡しました</span>`}
+    ${(S.giftOpen || !gp.length) && gl.length > gp.length ? `<div class="lead">渡した：${gl.filter(g => gd[g.id]).sort((a, b) => gd[a.id].t - gd[b.id].t).map(g => `${esc(g.name)}（${hm(gd[g.id].t)}）`).join("、")}</div>` : ""}</div>` : "";
   const cg = S.cartGift ? GI(ev, S.cartGift) : null;
   const rows = S.cart.map(c => {
     const x = IT(c.id); const more = x ? canMore(ev, x, sold, need) : 0;
@@ -828,8 +829,8 @@ function renderRank(ev, t, sold, valid) {
   const outT = soldOutTimes(ev), lineSum = Object.values(by).reduce((a, o) => a + o.amt, 0);
   const list = Object.values(by).map(o => { const x = IT(o.id); const st = x && !x.set ? stockOf(ev, x.id) : null;
     // 売れるペース：開始から（品切れならその時刻まで、そうでなければ最後の会計まで）の時間 ÷ 売れた数
-    const st0 = slotStart(ev, valid), last = valid.length ? Math.max(...valid.map(s => s.t)) : null;
-    const span = st0 != null && last != null ? ((outT[o.id] || last) - st0) / 60000 : null;
+    const vd = valid.filter(onDayOf(ev)), st0 = slotStart(ev, vd), last = vd.length ? Math.max(...vd.map(s => s.t)) : null;
+    const span = st0 != null && last != null && vd.length === valid.length ? ((outT[o.id] || last) - st0) / 60000 : null;
     const k = o.n + o.f, per = span != null && span > 0 && k ? span / k : null;
     return { ...o, x, st, r: x ? itemRemain(ev, x, sold) : null, share: lineSum ? o.amt / lineSum : 0, thru: st ? (o.n + o.f) / st : null, per, pace: per ? 1 / per : null }; });
   const key = RANKS[S.rankBy] ? S.rankBy : "n";
@@ -851,6 +852,8 @@ function renderRank(ev, t, sold, valid) {
   ${list.length ? `<tfoot>${t.disc ? `<tr><td></td><td>値引き</td><td></td><td></td><td></td><td class="out">−${yen(t.disc)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>` : ""}<tr><td></td><td>売上合計</td><td></td><td class="out">${list.reduce((a, o) => a + o.n, 0)}</td><td class="out">${list.reduce((a, o) => a + o.f, 0) || "―"}</td><td class="out">${yen(lineSum - t.disc)}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr></tfoot>` : ""}</table></div>
   ${pr ? `<h3>一緒に買われた組み合わせ</h3><div class="tbl-wrap"><table class="t"><thead><tr><th class="r">順位</th><th>組み合わせ</th><th class="r">会計の数</th></tr></thead><tbody>${pr}</tbody></table></div>` : ""}`;
 }
+// 時間帯・ペースは、イベントの日の会計だけで数える（前の日に試し打ちした会計などで表が何日分にも伸びないように）
+const onDayOf = ev => s => { if (!ev.date) return true; const d = new Date(s.t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` === ev.date; };
 function slotStart(ev, valid) {
   const d = new Date(ev.date ? ev.date + "T00:00" : valid[0]?.t || Date.now());
   if (ev.open) { const [h, m] = ev.open.split(":").map(Number); d.setHours(h, m, 0, 0); return d.getTime(); }
@@ -858,6 +861,7 @@ function slotStart(ev, valid) {
   const f = new Date(Math.min(...valid.map(s => s.t))); f.setMinutes(0, 0, 0); return f.getTime();
 }
 function renderSlots(ev, valid) {
+  const all = valid.length; valid = valid.filter(onDayOf(ev)); const other = all - valid.length;
   const step = n(S.slotMin) || 30, st = slotStart(ev, valid);
   let rows = "", best = null, matrix = "";
   if (st != null && valid.length) {
@@ -880,12 +884,13 @@ function renderSlots(ev, valid) {
     const show = S.slotSort === "amt" ? ord : slots;
     rows = show.map(x => `<tr class="${best && x === best ? "here" : ""}"><td class="out">${hm(x.a)}〜${hm(x.b)}</td><td class="out">${x.rank ?? "―"}</td><td class="out">${x.c}</td><td class="out">${x.k}</td><td class="out">${yen(x.amt)}</td><td style="width:30%;min-width:5rem"><div class="bar"><i style="width:${(x.amt / max) * 100}%"></i></div></td></tr>`).join("");
   }
-  $("secSlot").innerHTML = `<div class="sec-h"><h2>時間帯ごとの売上</h2><p class="lead">「商品と準備」の開始の時刻から、決めた分ごとに区切って集計します（開始の時刻がなければ、最初の会計の時刻から）。金額は値引き後、無料で渡した分は会計の数にだけ入ります。</p></div>
+  $("secSlot").innerHTML = `<div class="sec-h"><h2>時間帯ごとの売上</h2><p class="lead">「商品と準備」の開始の時刻から、決めた分ごとに区切って集計します（開始の時刻がなければ、最初の会計の時刻から）。金額は値引き後、無料で渡した分は会計の数にだけ入ります。イベントの日付と違う日の会計（前の日の練習など）は入れません。</p></div>
   <div class="acts"><label for="slotMin" class="k">区切り</label><select id="slotMin" data-slot="1">${[10, 15, 20, 30, 60, 120].map(m => `<option value="${m}" ${m === step ? "selected" : ""}>${m}分ごと</option>`).join("")}</select>
     <label for="slotSort" class="k">並べ順</label><select id="slotSort" data-slotsort="1"><option value="time" ${S.slotSort !== "amt" ? "selected" : ""}>時刻の順</option><option value="amt" ${S.slotSort === "amt" ? "selected" : ""}>金額の多い順</option></select></div>
   ${best ? `<p><b>いちばん売れた時間帯：</b><span class="num">${hm(best.a)}〜${hm(best.b)}</span>（${best.c}件・${yen(best.amt)}）</p>` : ""}
+  ${other ? `<p class="lead">イベントの日（${esc(ev.date)}）ではない会計が${other}件あるので、この表には入れていません。</p>` : ""}
   <div class="tbl-wrap"><table class="t"><thead><tr><th class="r">時間帯</th><th class="r">順位</th><th class="r">会計</th><th class="r">点数</th><th class="r">金額</th><th></th></tr></thead>
-  <tbody>${rows || `<tr><td colspan="6" class="dash">まだ会計がありません</td></tr>`}</tbody></table></div>
+  <tbody>${rows || `<tr><td colspan="6" class="dash">${other ? "イベントの日の会計はまだありません" : "まだ会計がありません"}</td></tr>`}</tbody></table></div>
   ${matrix}`;
 }
 function renderBox(ev, t) {
@@ -1076,7 +1081,7 @@ function renderHelp() {
   <div><h3>在庫と品切れ</h3><p>「商品と準備」タブの「在庫」は、そのイベントに持っていく数です。入れた商品だけ、商品ボタンに「残り○」が出ます。「残り少ない」に数を入れておくと、残りがその数以下になったときにボタンの文字が赤くなり、決済のお知らせでも知らせます。残りが0になると「品切れ」になってボタンが薄くなり、押せなくなります。かごに入っている分も数えるので、残りより多くはかごに入りません。在庫が空欄の商品は数えないので、いくつでも入ります。商品の表の下の「在庫を全部消す」「残り少ないを全部消す」で、まとめて空にできます（2回押して確定）。</p></div>
   <div><h3>セット</h3><p>「新刊＋既刊セット」のように、まとめて売る商品を作れます。「中身を変える」で、セット1つに入る商品と数を決めます。セットが売れると中身の商品の残りが減ります。セット自体に在庫は入れず、中身の残りから作れる数が「残り」に出ます。</p></div>
   <div><h3>渡す人（献本・交換・取り置き）</h3><p>「商品と準備」タブの「渡す人」で「＋ 渡す人を足す」を押し、名前・種類（献本・交換・取り置き・その他）・渡すもの・数を入れます。このイベントだけの名簿です。</p><ul>
-    <li>レジのかごの上に「渡す人　渡した○／○人」が出ます。「まだの○人を出す」を押すと、まだ渡していない人の名前が並びます。</li>
+    <li>レジのかごの上に「渡す人　渡した○／○人」が出ます。「まだの○人を出す」を押すと、まだ渡していない人の名前が並び、その下に渡した人と時刻が出ます。</li>
     <li>名前を押すと、渡すものがかごに入り、メモにその人の名前が入ります。献本・交換は「無料で渡した」、取り置きは代金を受け取って決済します。決済すると、その人は「渡した」になって名前のボタンから消えます。</li>
     <li>会計を取り消すと、「まだ」に戻ります。かごの「やめる」を押すと、その会計を渡す人につなげずに決済します（メモは残ります）。</li>
     <li>「商品と準備」の「渡す人」の表の「状況」で、だれにいつ渡したかを確かめられます。</li></ul></div>
@@ -1092,7 +1097,7 @@ function renderHelp() {
   <div><h3>ランキングと時間帯</h3><ul>
     <li><b>商品ごとのランキング</b>：「並べ順」で、売れた数・金額・在庫に対して売れた割合・売れるペースを選べます。売上に占める割合は金額と必ず同じ順になるので、表に数字だけ出しています。ペースは「何分に1つ売れたか」で、開始の時刻から最後の会計（品切れした商品は品切れの時刻）までの時間を売れた数で割っています。品切れした商品は、品切れになった会計の時刻も出ます。同じ順位は同じ番号になります。</li>
     <li><b>一緒に買われた組み合わせ</b>：同じ会計で買われた商品の組み合わせを、多い順に5つまで出します。</li>
-    <li><b>時間帯ごとの売上</b>：開始の時刻から、選んだ分（10〜120分）ごとに会計・点数・金額をまとめます。いちばん売れた時間帯は色が付きます。「並べ順」で金額の多い順にもできます。</li>
+    <li><b>時間帯ごとの売上</b>：開始の時刻から、選んだ分（10〜120分）ごとに会計・点数・金額をまとめます。いちばん売れた時間帯は色が付きます。「並べ順」で金額の多い順にもできます。イベントの日付と違う日に打った会計（前の日の練習など）は入れません。</li>
     <li><b>商品ごとの時間帯別の数</b>：同じ区切りで、商品ごとに何個売れたかを表にします。その商品がいちばん売れた時間帯は青の太字になります。</li></ul></div>
   <div><h3>会計の履歴の並べ替えと絞り込み</h3><p>「並べ替え」で日時・金額の昇順・降順を選べます。「時間帯」は、履歴にある時間（○時台）から選ぶか、「時刻を指定する」で何時から何時までを入れます。「商品で絞る」で商品を2つ以上選ぶと、「どれかを含む（or）」か「全部を含む（and）」かを選べます。ほかに支払いの種類と、取り消した会計を隠すこともできます。表の下に、絞った会計の合計が出ます。</p></div>
   <div><h3>打ち間違えたとき</h3><p>決済したあとで間違いに気づいたら、会計を取り消して、もう一度打ち直します。取り消した会計は売上・在庫・金庫の中の額から外れ、履歴には線を引いて残ります。取り消しを間違えたときは「戻す」で元に戻せます。</p></div>
