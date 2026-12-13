@@ -313,6 +313,7 @@ textarea.io{width:100%;min-height:6rem;font-family:var(--f-num);font-size:12px}
 
 <div class="band" id="band"></div>
 <div class="wrap">
+  <div class="note" id="linkAsk" hidden></div>
   <div class="note" id="sampleNote" hidden>
     <b>いま表示しているのはサンプルです。</b>
     <span>商品や価格は説明用の仮のものです。ボタンを押して試したあと、下のボタンで空の状態から始められます。</span>
@@ -939,6 +940,10 @@ function renderMgmt() {
     <span class="hint">記録はこのブラウザに自動で保存されます。ブラウザのデータを消すと記録も消えるので、イベントが終わったらファイルに保存して控えを取ってください。別の端末に移すときにも使います。</span>
     <div class="acts"><button class="btn" data-act="exSave">ファイルに保存</button><button class="ghost" data-act="exCopy">文字をコピー</button><span class="msg" id="exMsg" role="status"></span></div>
     <textarea class="io" id="exOut" readonly hidden></textarea></div>
+  <div class="field"><span class="k">準備をリンクで渡す</span>
+    <span class="hint">商品・価格・在庫・釣り銭・レジの設定を入れたリンクを作ります。売り子さんなどに送ると、開くだけで同じ準備のレジになります。会計や金庫の出し入れの記録は入りません。中身はリンクの「#」より後ろに入っていて、サーバーには送られませんが、リンクを持っている人は誰でも中身を見られます。渡したい人にだけ送ってください。</span>
+    <div class="acts"><button class="ghost" data-act="linkCopy">リンクをコピー</button><span class="msg" id="lkMsg" role="status"></span></div>
+    <textarea class="io" id="lkOut" readonly hidden></textarea></div>
   <div class="field"><span class="k">記録を読み込む</span>
     <span class="hint">書き出したファイルを選ぶか、書き出した文字を下に貼り付けて「読み込む」を押します。今の記録は、読み込んだ内容に置き換わります。</span>
     <input type="file" id="imFile" accept=".json,application/json,text/plain">
@@ -949,6 +954,49 @@ function renderMgmt() {
 }
 const exportData = () => ({ format: "doujin-regi", version: 1, data: { ...S, cart: [], disc: "", recv: [] } });
 const exportName = () => `即売会レジ_${today()}.json`;
+/* ── 準備をリンクで渡す ──
+   データはURLの「#regi=」より後ろに入れる。「#」以降はブラウザがサーバーに送らないので、中身はリンクと開いた端末にしか残らない。
+   先頭1文字が j＝そのまま、z＝縮めたもの（長いときだけ。古い端末は縮めたリンクを開けないことがある） */
+const LINK_KEY = "regi=";
+const b64u = bytes => { let t = ""; for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64u = t => { const x = atob(t.replace(/-/g, "+").replace(/_/g, "/")); const b = new Uint8Array(x.length); for (let i = 0; i < x.length; i++) b[i] = x.charCodeAt(i); return b; };
+const pipeBytes = async (bytes, Stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new Stream("deflate-raw"))).arrayBuffer());
+function linkData() {
+  const d = JSON.parse(JSON.stringify({ ...S, cart: [], disc: "", recv: [], tab: "reg" })); delete d.sample;
+  d.events.forEach(e => { e.sales = []; e.moves = []; e.counted = ""; });
+  return { format: "doujin-regi", version: 1, data: d };
+}
+async function makeLink() {
+  const raw = new TextEncoder().encode(JSON.stringify(linkData()));
+  let code = "j" + b64u(raw);
+  if (code.length > 6000 && typeof CompressionStream === "function") { try { code = "z" + b64u(await pipeBytes(raw, CompressionStream)); } catch (_) {} }
+  return location.href.split("#")[0] + "#" + LINK_KEY + code;
+}
+async function readLink(code) {
+  let bytes = unb64u(code.slice(1));
+  if (code[0] === "z") bytes = await pipeBytes(bytes, DecompressionStream); else if (code[0] !== "j") throw 0;
+  const o = JSON.parse(new TextDecoder().decode(bytes));
+  if (o.format !== "doujin-regi" || !o.data?.items || !o.data?.events?.length) throw 0;
+  return o;
+}
+let LINK = null;
+async function checkLink() {
+  const h = location.hash.slice(1); if (!h.startsWith(LINK_KEY)) return;
+  // 読んだらURLからデータを外す（開き直しで何度も読み込まないように）
+  try { history.replaceState(null, "", location.href.split("#")[0]); } catch (_) {}
+  try { LINK = await readLink(h.slice(LINK_KEY.length)); } catch (_) { LINK = null; toast("リンクの中身を読めませんでした。リンクが途中で切れていないか確かめてください", { bad: true, ms: 8000 }); return; }
+  if (S.sample) { applyLink(); return; }
+  renderLinkAsk(); window.scrollTo({ top: 0 });
+}
+function applyLink() { if (!LINK) return; S = LINK.data; LINK = null; S.sample = false; S.tab = "reg"; fix(); save(); renderLinkAsk(); renderAll(); window.scrollTo({ top: 0 }); toast("リンクに入っていた準備を読み込みました"); }
+function renderLinkAsk() {
+  const el = $("linkAsk"); if (!LINK) { el.hidden = true; el.innerHTML = ""; return; }
+  const d = LINK.data, e = d.events.find(x => x.id === d.current) || d.events[0], cnt = S.events.reduce((a, x) => a + x.sales.filter(s => !s.void).length, 0);
+  el.hidden = false;
+  el.innerHTML = `<b>リンクに入っていた準備（${esc(e.name || "イベント")}・商品${d.items.length}つ）を読み込みますか？</b>
+    <span>この端末には、もう記録があります${cnt ? `（会計${cnt}件）` : ""}。読み込むと、今の記録は消えてリンクの内容に置き換わります。残したいときは、先に下の「保存と読み込み」でファイルに保存してください。</span>
+    <div class="acts"><button class="btn" data-act="linkYes">読み込む</button><button class="ghost" data-act="linkNo">読み込まずに今の記録を使う</button></div>`;
+}
 // 書き出し・読み込み（3つのツール共通の形：ファイルに保存／文字をコピー、ファイルか貼り付けで読み込み。結果はボタンの横に出して数秒で消す）
 function ioMsg(id, text, bad) { const el = $(id); if (!el) return; el.textContent = text; el.className = "msg" + (bad ? " bad" : ""); clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ""; }, bad ? 6000 : 4000); }
 async function saveFile(name, text) {
@@ -1017,6 +1065,11 @@ function renderHelp() {
     <li>青い枠のマスは、使うのに必要な欄です（イベント名・商品名・価格）。</li>
     <li>商品の色は、レジのボタンの左端の色です。スマホなど幅の狭い画面では、色の四角を押すたびに次の色に変わります。</li>
     <li>赤い文字は、品切れ・残り少ない・合わないなどの注意です。</li></ul></div>
+  <div><h3>準備をリンクで渡す（売り子さんに練習してもらうとき）</h3><p>「保存と読み込み」の「準備をリンクで渡す」で「リンクをコピー」を押すと、今の商品・価格・在庫・釣り銭・レジの設定が入ったリンクができます。会計や金庫の出し入れの記録は入りません。そのリンクを開くと、開いた端末に同じ準備が入り、すぐにレジを試せます。</p><ul>
+    <li>中身はリンクの「#」より後ろに入っていて、サーバーには送られません。ただし、リンクを持っている人は誰でも中身を見られるので、DMなどで渡したい人にだけ送ってください。</li>
+    <li>開いた端末にまだ記録がなければ、そのまま読み込みます。もう記録があるときは、上に「読み込みますか？」と出るので、「読み込む」か「読み込まずに今の記録を使う」を選びます。読み込むと今の記録は置き換わります。</li>
+    <li>試しに打った会計を消して最初の状態に戻したいときは、同じリンクをもう一度開いて「読み込む」を押します。</li>
+    <li>リンクを開いた端末の記録は、その端末の中だけにあります。渡した人が打った会計は、こちらの端末には入りません。</li></ul></div>
   <div><h3>保存について</h3><p>記録はこのブラウザに自動で保存されます。電波のない会場でも、そのまま使えます。ブラウザのデータを消すと記録も消えるので、イベントが終わったら「保存と読み込み」の「ファイルに保存」で控えを取ってください。「文字をコピー」で文字として持ち出すこともできます。</p><p>読み込むときは、書き出したファイルを選ぶか、書き出した文字を貼り付けて「読み込む」を押します。今の記録は読み込んだ内容に置き換わるので、サンプル以外のときは2回押して確定します。結果は、押したボタンのすぐ横に出ます。</p></div>`;
 }
 
@@ -1145,6 +1198,9 @@ document.addEventListener("click", e => {
     IMP.products.filter(p => IMP.pick[p.id]).forEach(p => { const row = (p.chans || []).find(r => r.ch === IMP.ch); const price = row && has(row.pp) ? n(row.pp) : has(p.tryPrice) ? n(p.tryPrice) : "";
       const ex = singles().find(x => x.name === p.name); if (ex) { if (price !== "") ex.price = price; upd++; } else { const x = newItem(p.name, price, p.color || COLORS[0]); const lastSingle = S.items.map(y => y.set).lastIndexOf(false); S.items.splice(lastSingle + 1, 0, x); add++; } });
     IMP = null; S.sample = false; save(); renderAll(); $("impOut").innerHTML = `<p class="lead">${add}件を足し、${upd}件の価格を書き換えました。在庫は商品の表で入れてください。</p>`; return; }
+  else if (act === "linkYes") { applyLink(); return; }
+  else if (act === "linkNo") { LINK = null; renderLinkAsk(); return; }
+  else if (act === "linkCopy") { makeLink().then(async url => { try { await navigator.clipboard.writeText(url); ioMsg("lkMsg", "コピーしました。渡したい人にだけ送ってください"); } catch (_) { const o = $("lkOut"); o.hidden = false; o.value = url; o.select(); ioMsg("lkMsg", "下の欄に出しました。選んでコピーしてください"); } }); return; }
   else if (act === "exSave" || act === "exCopy") { doExport(act === "exSave" ? "save" : "copy", b); return; }
   else if (act === "import") { let o; try { o = JSON.parse($("m-io").value); if (o.format !== "doujin-regi" || !o.data?.items || !o.data?.events?.length) throw 0; } catch (_) { ioMsg("imMsg", "読み込めませんでした。書き出したファイルか、書き出した文字をそのまま全部入れてください", true); return; }
     const go = () => { S = o.data; S.sample = false; fix(); save(); renderAll(); ioMsg("imMsg", "読み込みました"); };
@@ -1196,7 +1252,8 @@ document.addEventListener("change", e => {
   if (el.dataset.f && (el.dataset.f.endsWith(":name") || el.dataset.f === "ev.name")) { renderEvent(); renderSets(); renderLog(); }
 });
 
-load(); renderAll();
+load(); renderAll(); checkLink();
+window.addEventListener("hashchange", checkLink);
 </script>
 
 <script>
