@@ -232,6 +232,12 @@ ul.tight{margin:0;padding-left:1.2em;display:grid;gap:2px}
 .paybtns{display:grid;grid-template-columns:3fr 2fr;gap:8px}
 .paybtns.one{grid-template-columns:1fr}
 .paybtns .btn,.paybtns .ghost{min-height:54px;font-size:16px;font-weight:700;white-space:normal;line-height:1.25}
+.gifts{padding:8px 12px;border-bottom:1px solid var(--line);display:grid;gap:6px}
+.gifts .gh{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+.gifts .chips button{font:inherit;font-size:13px;border:1.5px solid var(--btn-line);border-radius:999px;padding:4px 12px;background:var(--panel);cursor:pointer;color:inherit}
+.gifts .chips button small{color:var(--sub);margin-left:2px}
+.giftline{font-size:12px;font-weight:700}
+.discrow #memoIn{flex:1;width:auto;min-width:10em;text-align:left;font-family:inherit}
 .subbtns{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .warnbox{border:1.5px solid var(--bad);background:var(--bad-soft);color:var(--bad);border-radius:8px;padding:6px 10px;font-size:13px;font-weight:700}
 /* スマホ：下に合計とかごへのボタン */
@@ -329,6 +335,7 @@ textarea.io{width:100%;min-height:6rem;font-family:var(--f-num);font-size:12px}
     <section class="card" id="secItems"></section>
     <section class="card" id="secSets"></section>
     <section class="card" id="secCons"></section>
+    <section class="card" id="secGifts"></section>
     <section class="card" id="secImport"></section>
   </div>
   <div class="pane" id="tab-log" hidden>
@@ -375,7 +382,10 @@ const PAY = { cash: "現金", less: "キャッシュレス", free: "無料" };
    items：商品（全イベント共通）。set=true はセットで、parts の中身から在庫を引く
    events：イベントごとに 在庫・最初に金庫に入れた額・会計・金庫の出し入れ を持つ */
 const newItem = (name = "新しい商品", price = "", color = COLORS[0]) => ({ id: uid(), name, price, color, set: false, parts: [], low: "" });
-const newEvent = (name = "新しいイベント") => ({ id: uid(), name, date: today(), open: "", close: "", startDen: {}, start: "", counted: "", stock: {}, sales: [], moves: [] });
+const newEvent = (name = "新しいイベント") => ({ id: uid(), name, date: today(), open: "", close: "", startDen: {}, start: "", counted: "", stock: {}, sales: [], moves: [], gifts: [] });
+// 渡す人：献本・交換・取り置きなど、渡す相手が前もって決まっている分（イベントごと）
+const GKINDS = ["献本", "交換", "取り置き", "その他"];
+const newGift = () => ({ id: uid(), name: "", kind: "献本", item: (S.items.find(x => !x.set) || {}).id || "", q: 1 });
 
 function sample() {
   const a = newItem("新刊（サンプル）", 800, COLORS[0]); a.low = 5;
@@ -394,7 +404,7 @@ function load() {
   S = sample();
 }
 function fix() {
-  S.cart = Array.isArray(S.cart) ? S.cart : []; S.recv = Array.isArray(S.recv) ? S.recv : []; S.events.forEach(e => { e.startDen = e.startDen || {}; }); S.disc = S.disc ?? "";
+  S.cart = Array.isArray(S.cart) ? S.cart : []; S.recv = Array.isArray(S.recv) ? S.recv : []; S.events.forEach(e => { e.startDen = e.startDen || {}; e.gifts = Array.isArray(e.gifts) ? e.gifts : []; }); S.memo = S.memo ?? ""; S.cartGift = S.cartGift || ""; S.disc = S.disc ?? "";
   S.items.forEach(x => { x.parts = x.parts || []; x.from = x.from || ""; }); S.cons = Array.isArray(S.cons) ? S.cons : [];
   if (!S.events.some(e => e.id === S.current)) S.current = S.events[0].id;
 }
@@ -404,6 +414,9 @@ const IT = id => S.items.find(x => x.id === id);
 const singles = () => S.items.filter(x => !x.set);
 const sets = () => S.items.filter(x => x.set);
 const CO = id => (S.cons || []).find(c => c.id === id);
+const GI = (ev, id) => (ev.gifts || []).find(g => g.id === id);
+// 渡した人：取り消していない会計のうち、渡す人につながっているもの
+const giftDone = ev => { const m = {}; ev.sales.forEach(s => { if (!s.void && s.gift) m[s.gift] = s; }); return m; };
 const newCons = () => ({ id: uid(), name: "", fee: "", feeKind: "pct", disc: "self", less: "" });
 
 /* ── 計算 ── */
@@ -588,6 +601,10 @@ function renderReg(pop) {
       ${q ? `<span class="incart"><span class="q ${qc(q)} ${pop === x.id ? "pop" : ""}">${q}</span></span>` : ""}</button>`;
   }).join("");
   const T = cartTotal(), cnt = S.cart.reduce((a, c) => a + c.qty, 0);
+  const gl = ev.gifts || [], gd = giftDone(ev), gp = gl.filter(g => !gd[g.id] && g.name);
+  const giftBox = gl.length ? `<div class="gifts"><div class="gh"><b>渡す人</b><span class="lead">渡した ${gl.length - gp.length}／${gl.length}人</span>${gp.length ? `<button class="tbtn" data-act="giftOpen">${S.giftOpen ? "閉じる" : `まだの${gp.length}人を出す`}</button>` : ""}</div>
+    ${S.giftOpen && gp.length ? `<div class="chips">${gp.map(g => `<button data-act="gift" data-id="${g.id}">${esc(g.name)}<small>${esc(g.kind)}</small></button>`).join("")}</div>` : ""}${gp.length ? "" : `<span class="lead">全員に渡しました</span>`}</div>` : "";
+  const cg = S.cartGift ? GI(ev, S.cartGift) : null;
   const rows = S.cart.map(c => {
     const x = IT(c.id); const more = x ? canMore(ev, x, sold, need) : 0;
     return `<div class="crow ${c.qty >= 2 ? "r" + Math.min(5, c.qty) : ""}"><span class="q ${qc(c.qty)} ${pop === c.id ? "pop" : ""}">${c.qty}</span>
@@ -618,13 +635,16 @@ function renderReg(pop) {
   $("tab-reg").innerHTML = `<div class="reg">
     <div class="left"><div class="goods" id="goods">${btns || `<p class="lead">商品がありません。「商品と準備」タブで登録してください。</p>`}</div>${pad}</div>
     <div class="side" id="side">
-      <div class="side-h"><h2>買い物かご</h2><button class="ghost danger" data-act="clear" ${S.cart.length || n(S.disc) || rs ? "" : "disabled"}>かごを空にする</button></div>
+      <div class="side-h"><h2>買い物かご</h2><button class="ghost danger" data-act="clear" ${S.cart.length || n(S.disc) || rs || S.memo ? "" : "disabled"}>かごを空にする</button></div>
+      ${giftBox}
       <div class="cart">${rows || disc ? rows + disc : `<p class="empty">左の商品ボタンを押すと、ここに並びます。<br>同じ商品は個数が増え、2つで青・3つで赤・4つで緑・5つ以上で紫になります。</p>`}</div>
       <div class="pay">
         <div class="totalrow"><span class="k">合計<br><span class="cnt">${cnt}点</span></span><span class="v">${yen(T)}</span></div>
         ${noPrice ? `<div class="warnbox">価格が入っていない商品があります。「商品と準備」で入れてください。</div>` : ""}
         ${recvBox || (T > 0 ? `<div class="change"><span class="h">もらった額 → お釣り（下の段は小銭を足す出し方）</span>${ch}</div>` : "")}
         <div class="discrow"><label for="discIn">値引き</label><input type="text" id="discIn" data-f="disc" inputmode="numeric" autocomplete="off" value="${esc(S.disc)}" placeholder="0"> 円<span class="lead">（かご全体から引く）</span></div>
+        <div class="discrow"><label for="memoIn">メモ</label><input type="text" id="memoIn" data-f="memo" autocomplete="off" value="${esc(S.memo)}" placeholder="相手の名前など（なくてもよい）"></div>
+        ${cg ? `<div class="giftline">${esc(cg.name)}さんの分（${esc(cg.kind)}）として記録します <button class="tbtn" data-act="giftUnlink">やめる</button></div>` : ""}
         <div class="paybtns ${S.payCash === false || S.payLess === false ? "one" : ""}">${S.payCash !== false ? `<button class="btn" data-act="pay" data-v="cash" ${S.cart.length ? "" : "disabled"}>現金で決済</button>` : ""}${S.payLess !== false ? `<button class="${S.payCash === false ? "btn" : "ghost"}" data-act="pay" data-v="less" ${S.cart.length ? "" : "disabled"}>キャッシュレスで決済</button>` : ""}</div>
         <div class="subbtns"><button class="ghost" data-act="pay" data-v="free" ${S.cart.length ? "" : "disabled"}>無料で渡した（献本・交換）</button><button class="tbtn" data-act="undoLast" ${ev.sales.some(s => !s.void) ? "" : "disabled"}>直前の会計を取り消す</button></div>
       </div>
@@ -706,6 +726,19 @@ function renderSets() {
 function setEditor() {
   const x = IT(S.openSet); if (!x || !x.set) return "";
   return `<div class="subopt"><h3>「${esc(x.name)}」の中身</h3><span class="lead">セット1つに入る数を入れてください（0か空欄は入れない）。</span><div class="form">${singles().map(b => { const p = x.parts.find(p => p.id === b.id); return `<div class="field"><label for="sp-${x.id}-${b.id}">${esc(b.name)}</label><input type="number" id="sp-${x.id}-${b.id}" data-f="part:${x.id}:${b.id}" inputmode="numeric" min="0" value="${p ? p.q : ""}" placeholder="0"></div>`; }).join("")}</div><div class="acts"><button class="ghost" data-act="editSet" data-id="${x.id}">閉じる</button></div></div>`;
+}
+function renderGifts() {
+  const ev = EV(), gd = giftDone(ev);
+  const rows = ev.gifts.map(g => { const d = gd[g.id];
+    return `<tr><td><input type="text" class="req" data-f="gift:${g.id}:name" value="${esc(g.name)}" placeholder="例：〇〇さん" aria-label="渡す人の名前"></td>
+    <td><select data-f="gift:${g.id}:kind" aria-label="種類">${GKINDS.map(k => `<option ${g.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></td>
+    <td><select data-f="gift:${g.id}:item" aria-label="渡すもの"><option value="">（選ぶ）</option>${S.items.map(x => `<option value="${x.id}" ${g.item === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></td>
+    <td class="r"><input type="number" data-f="gift:${g.id}:q" inputmode="numeric" min="1" value="${esc(g.q)}" aria-label="数"></td>
+    <td class="out">${d ? `渡した ${hm(d.t)}` : `<span class="lead">まだ</span>`}</td>
+    <td class="c"><button class="x" data-act="delGift" data-id="${g.id}" id="dg-${g.id}" aria-label="消す">×</button></td></tr>`; }).join("");
+  $("secGifts").innerHTML = `<div class="sec-h"><h2>渡す人（献本・交換・取り置き）</h2><p class="lead">渡す相手が前もって決まっている分を入れておくと、レジのかごの上に名前のボタンが出ます。手渡しのときに名前を押すと、渡すものと名前がかごに入ります。献本・交換は「無料で渡した」、取り置きは代金を受け取って決済すると「渡した」になります。このイベントだけの名簿です。</p></div>
+  ${ev.gifts.length ? `<div class="tbl-wrap"><table class="t"><thead><tr><th>名前</th><th>種類</th><th>渡すもの</th><th class="r">数</th><th>状況</th><th class="c">消す</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}
+  <div class="acts"><button class="ghost" data-act="addGift">＋ 渡す人を足す</button>${ev.gifts.length ? `<span class="lead">渡した ${ev.gifts.filter(g => gd[g.id]).length}／${ev.gifts.length}人</span>` : ""}</div>`;
 }
 function renderCons() {
   const rows = S.cons.map(c => `<tr><td><input type="text" class="req" data-f="cons:${c.id}:name" value="${esc(c.name)}" placeholder="例：〇〇さん" aria-label="委託元の名前"></td>
@@ -907,7 +940,7 @@ function renderSales(ev) {
   const fsum = list.filter(s => !s.void).reduce((a, s) => a + s.total, 0);
   const on = f.slot !== "" || f.items.length || f.pay || f.hideVoid;
   const ss = list.map(s => `<tr class="${s.void ? "void" : ""}"><td class="out">${hm(s.t)}</td>
-    <td class="wrap">${s.lines.map(l => `${esc(l.name)}×${l.qty}`).join("、")}${n(s.disc) ? `、値引き−${yen(n(s.disc))}` : ""}</td>
+    <td class="wrap">${s.lines.map(l => `${esc(l.name)}×${l.qty}`).join("、")}${n(s.disc) ? `、値引き−${yen(n(s.disc))}` : ""}${s.memo ? `<br><span class="lead">メモ：${esc(s.memo)}</span>` : ""}</td>
     <td class="c"><span class="tag ${s.pay === "cash" ? "cash" : s.pay === "less" ? "less" : ""}">${PAY[s.pay]}</span></td>
     <td class="out amt">${yen(s.total)}</td>
     <td class="c">${s.void ? `<span class="tag bad">取り消し済み</span> <button class="tbtn" data-act="unvoid" data-id="${s.id}">戻す</button>` : `<button class="ghost danger" data-act="void" data-id="${s.id}" id="v-${s.id}">取り消す</button>`}</td></tr>`).join("");
@@ -1030,6 +1063,7 @@ function renderHelp() {
     <li>個数は色でも見分けられます：<span class="legend"><span><span class="q">1</span>色なし</span><span><span class="q q2">2</span>青</span><span><span class="q q3">3</span>赤</span><span><span class="q q4">4</span>緑</span><span><span class="q q5">5</span>5つ以上は紫</span></span> 押し間違いにすぐ気づけるようにするためです。商品ボタンも、1つ入れると枠が太くなり、2つ以上でボタン全体がその色に変わります。右上には個数が出ます。</li>
     <li>かごの「−」で1つ減らし、「＋」で1つ増やし、「×」でその商品をかごから出します。「かごを空にする」は全部出します。</li>
     <li>値引きは、かご全体から引く額を円で入れます（数字以外は入りません）。決済するとその会計の値引きとして残り、次の会計では空に戻ります。</li>
+    <li>メモには、相手の名前など、その会計について残したいことを入れます（なくてもかまいません）。決済すると会計の履歴とCSVに残り、次の会計では空に戻ります。</li>
     <li>合計の下に「もらった額 → お釣り」が出ます。合計に合わせて、500円・1,000円単位・5,000円・10,000円などのよくある出し方を自動で選びます。点線の下の段は、小銭を足してお釣りをきりのよい額にする出し方です（例：800円に1,000円＋300円＝1,300円を出して、お釣り500円）。</li></ul></div>
   <div><h3>決済のボタン</h3><ul>
     <li>現金だけ・キャッシュレスだけで頒布するときは、「商品と準備」の「レジの設定」で、使わないほうの決済ボタンを隠せます（どちらか1つは表示されます）。</li>
@@ -1041,6 +1075,11 @@ function renderHelp() {
   <div><h3>釣り銭の内訳</h3><p>「商品と準備」タブの「釣り銭」で、お札・硬貨の枚数を入れると、その合計が「最初に金庫に入れたお金」に自動で入ります（このときは合計の欄は直せません）。「枚数を全部消す」（2回押して確定）で枚数を空にすると、合計を手で入れられます。</p><p>お釣り用と売上用で金庫を分けているときは、「お釣り用と売上用で金庫を分けている」にチェックを入れます。「履歴と集計」の金庫のお金に、お釣り用の金庫（最初の釣り銭−お釣りで出した額±出し入れ）と売上用の金庫（もらったお金±出し入れ）の額と金種が分かれて出ます。お釣りの内訳は、お釣り用の金庫にある金種（と、もらったお金）から決めます。現金ボタンを使わない会計は、もらった額とお釣りがわからないので、どちらの金庫にも入れず、別に表示します。枚数を入れておくと、「履歴と集計」の「あるはずの金種」で、金庫の中に何円札・何円玉が何枚あるはずかが出ます。</p></div>
   <div><h3>在庫と品切れ</h3><p>「商品と準備」タブの「在庫」は、そのイベントに持っていく数です。入れた商品だけ、商品ボタンに「残り○」が出ます。「残り少ない」に数を入れておくと、残りがその数以下になったときにボタンの文字が赤くなり、決済のお知らせでも知らせます。残りが0になると「品切れ」になってボタンが薄くなり、押せなくなります。かごに入っている分も数えるので、残りより多くはかごに入りません。在庫が空欄の商品は数えないので、いくつでも入ります。商品の表の下の「在庫を全部消す」「残り少ないを全部消す」で、まとめて空にできます（2回押して確定）。</p></div>
   <div><h3>セット</h3><p>「新刊＋既刊セット」のように、まとめて売る商品を作れます。「中身を変える」で、セット1つに入る商品と数を決めます。セットが売れると中身の商品の残りが減ります。セット自体に在庫は入れず、中身の残りから作れる数が「残り」に出ます。</p></div>
+  <div><h3>渡す人（献本・交換・取り置き）</h3><p>「商品と準備」タブの「渡す人」で「＋ 渡す人を足す」を押し、名前・種類（献本・交換・取り置き・その他）・渡すもの・数を入れます。このイベントだけの名簿です。</p><ul>
+    <li>レジのかごの上に「渡す人　渡した○／○人」が出ます。「まだの○人を出す」を押すと、まだ渡していない人の名前が並びます。</li>
+    <li>名前を押すと、渡すものがかごに入り、メモにその人の名前が入ります。献本・交換は「無料で渡した」、取り置きは代金を受け取って決済します。決済すると、その人は「渡した」になって名前のボタンから消えます。</li>
+    <li>会計を取り消すと、「まだ」に戻ります。かごの「やめる」を押すと、その会計を渡す人につなげずに決済します（メモは残ります）。</li>
+    <li>「商品と準備」の「渡す人」の表の「状況」で、だれにいつ渡したかを確かめられます。</li></ul></div>
   <div><h3>委託（ほかの人の本を置くとき）</h3><p>「商品と準備」タブの「委託」で「＋ 委託元を足す」を押し、委託元の名前を入れます。すると「商品」の表に「委託元」の列が出るので、あずかった商品ごとに委託元を選びます（はじめは「自分」）。レジでは自分の商品と同じように並び、同じように会計できます。</p><ul>
     <li><b>委託手数料</b>：もらう場合だけ、「売上の○%」か「1つにつき○円」で入れます。空欄か0なら取りません。</li>
     <li><b>値引きの持ち方</b>：委託品が入った会計で値引きしたときの分け方です。「自分が持つ」（はじめの設定）なら委託分は定価のまま、「金額の割合で分ける」なら委託分もその割合で値引きします。</li>
@@ -1074,7 +1113,7 @@ function renderHelp() {
 }
 
 function renderAll(pop) {
-  renderTabs(); renderBand(); renderReg(pop); renderSettings(); renderEvent(); renderItems(); renderSets(); renderCons(); renderImport(); renderImpOut(); renderLog(); renderMgmt(); renderHelp();
+  renderTabs(); renderBand(); renderReg(pop); renderSettings(); renderEvent(); renderItems(); renderSets(); renderCons(); renderGifts(); renderImport(); renderImpOut(); renderLog(); renderMgmt(); renderHelp();
 }
 function softRender(pop) { renderBand(); renderReg(pop); }
 
@@ -1105,6 +1144,8 @@ function checkout(pay) {
   const disc = pay === "free" ? 0 : Math.min(sub, n(S.disc));
   const total = pay === "free" ? 0 : sub - disc;
   const sale = { id: uid(), t: Date.now(), lines, sub, disc, total, pay };
+  if (String(S.memo || "").trim()) sale.memo = String(S.memo).trim();
+  if (S.cartGift && GI(ev, S.cartGift)) sale.gift = S.cartGift;
   const rm = recvMap(), rs = denSum(rm);
   if (pay === "cash" && S.cashMode && rs > 0) {
     if (rs < total) { toast(`もらったお金が ${yen(total - rs)} 足りません`, { bad: true }); return; }
@@ -1118,9 +1159,9 @@ function checkout(pay) {
   const touched = new Set(); lines.forEach(l => (l.parts || [{ id: l.id }]).forEach(p => touched.add(p.id)));
   touched.forEach(id => { const x = IT(id); if (!x) return; const r = remain(ev, id, sold); if (r == null) return;
     if (r <= 0) alerts.push(`${esc(x.name)}が品切れです`); else if (isLow(x, r)) alerts.push(`${esc(x.name)}は残り${r}`); });
-  S.cart = []; S.disc = ""; S.recv = []; S.chgOv = null; S.chgEdit = false;
+  S.cart = []; S.disc = ""; S.recv = []; S.chgOv = null; S.chgEdit = false; S.memo = ""; S.cartGift = "";
   save(); renderAll();
-  toast(`${PAY[pay]}で決済しました（${yen(total)}${sale.recv && rs - total ? `・お釣り ${yen(rs - total)}` : ""}）${alerts.length ? `<br><b>${alerts.join("／")}</b>` : ""}`, { undo: true, ms: alerts.length ? 9000 : 6000, bad: alerts.length > 0 });
+  toast(`${PAY[pay]}で決済しました（${sale.memo ? esc(sale.memo) + "・" : ""}${yen(total)}${sale.recv && rs - total ? `・お釣り ${yen(rs - total)}` : ""}）${alerts.length ? `<br><b>${alerts.join("／")}</b>` : ""}`, { undo: true, ms: alerts.length ? 9000 : 6000, bad: alerts.length > 0 });
 }
 function undoLast() {
   const ev = EV(); const s = ev.sales.slice().reverse().find(s => !s.void); if (!s) return;
@@ -1145,7 +1186,16 @@ document.addEventListener("click", e => {
   if (act === "inc") { addToCart(id); return; }
   if (act === "dec") { const c = S.cart.find(c => c.id === id); if (!c) return; c.qty--; if (c.qty <= 0) S.cart = S.cart.filter(x => x !== c); save(); softRender(id); return; }
   if (act === "rm") { S.cart = S.cart.filter(c => c.id !== id); save(); softRender(); return; }
-  if (act === "clear") { S.cart = []; S.disc = ""; S.recv = []; save(); softRender(); return; }
+  if (act === "clear") { S.cart = []; S.disc = ""; S.recv = []; S.memo = ""; S.cartGift = ""; save(); softRender(); return; }
+  if (act === "giftOpen") { S.giftOpen = !S.giftOpen; save(); softRender(); return; }
+  if (act === "giftUnlink") { S.cartGift = ""; save(); softRender(); return; }
+  if (act === "gift") { const g = GI(ev, id); if (!g) return; const x = IT(g.item);
+    if (!x) { toast(`${esc(g.name)}さんに渡すものが決まっていません。「商品と準備」の「渡す人」で選んでください`, { bad: true }); return; }
+    const sold = soldMap(ev), need = cartNeed(), k = Math.max(1, n(g.q) || 1);
+    if (canMore(ev, x, sold, need) < k) { toast(`${esc(x.name)}の残りが足りません`, { bad: true }); return; }
+    const c = S.cart.find(c2 => c2.id === x.id); if (c) c.qty += k; else S.cart.push({ id: x.id, name: x.name, price: x.price, qty: k });
+    S.memo = g.name; S.cartGift = g.id; S.giftOpen = false; save(); softRender(x.id);
+    toast(`${esc(g.name)}さんの分（${esc(x.name)}×${k}）をかごに入れました。${g.kind === "取り置き" ? "代金を受け取って決済してください" : "「無料で渡した」を押してください"}`, { ms: 6000 }); if (window.innerWidth < 900) $("side")?.scrollIntoView({ behavior: "smooth" }); return; }
   if (act === "nodisc") { S.disc = ""; save(); softRender(); return; }
   if (act === "recv") { S.recv.push(Number(b.dataset.v)); save(); softRender(); return; }
   if (act === "chgEdit") { S.chgEdit = !S.chgEdit; save(); softRender(); return; }
@@ -1165,6 +1215,8 @@ document.addEventListener("click", e => {
   else if (act === "up" || act === "down") { const i = S.items.findIndex(x => x.id === id); if (i >= 0) move(i, act === "up" ? -1 : 1); }
   else if (act === "addItem") { const x = newItem(); x.color = COLORS[singles().length % COLORS.length]; const lastSingle = S.items.map(y => y.set).lastIndexOf(false); S.items.splice(lastSingle + 1, 0, x); S.sample = false; }
   else if (act === "addSet") { const x = newItem("新しいセット"); x.set = true; x.color = COLORS[4]; S.items.push(x); S.openSet = x.id; S.sample = false; }
+  else if (act === "addGift") { ev.gifts.push(newGift()); S.sample = false; }
+  else if (act === "delGift") { return arm(b, "もう一度押すと消します", () => { ev.gifts = ev.gifts.filter(g => g.id !== id); if (S.cartGift === id) S.cartGift = ""; save(); renderAll(); }); }
   else if (act === "addCons") { S.cons.push(newCons()); S.sample = false; }
   else if (act === "delCons") { return arm(b, "もう一度押すと消します（商品は自分のものに戻ります）", () => { S.cons = S.cons.filter(c => c.id !== id); S.items.forEach(x => { if (x.from === id) x.from = ""; }); save(); renderAll(); }); }
   else if (act === "consMemo") { const o = consignOf(ev)[id]; if (!o) return; const txt = consMemo(ev, o); const m = $("cmMsg-" + id);
@@ -1185,9 +1237,9 @@ document.addEventListener("click", e => {
   else if (act === "delMove") { return arm(b, "もう一度押すと消します", () => { ev.moves = ev.moves.filter(m => m.id !== id); save(); renderAll(); }); }
   else if (act === "void") { return arm(b, "もう一度押すと取り消します", () => { const s = ev.sales.find(s => s.id === id); if (s) s.void = true; save(); renderAll(); }); }
   else if (act === "unvoid") { const s = ev.sales.find(s => s.id === id); if (s) delete s.void; }
-  else if (act === "csv") { const rows = [["日時", "イベント", "支払い", "商品", "委託元", "価格", "個数", "小計", "値引き", "会計の金額", "取り消し"]];
+  else if (act === "csv") { const rows = [["日時", "イベント", "支払い", "商品", "委託元", "価格", "個数", "小計", "値引き", "会計の金額", "取り消し", "メモ"]];
     const fromName = l => [...new Set(lineShares(l).map(x => (x.from ? (CO(x.from)?.name || "委託") : "自分")))].join("・");
-    ev.sales.forEach(s => s.lines.forEach((l, i) => rows.push([mdhm(s.t), ev.name, PAY[s.pay], l.name, fromName(l), l.price, l.qty, l.price * l.qty, i ? "" : n(s.disc) || "", i ? "" : s.total, s.void ? "取り消し" : ""])));
+    ev.sales.forEach(s => s.lines.forEach((l, i) => rows.push([mdhm(s.t), ev.name, PAY[s.pay], l.name, fromName(l), l.price, l.qty, l.price * l.qty, i ? "" : n(s.disc) || "", i ? "" : s.total, s.void ? "取り消し" : "", i ? "" : s.memo || ""])));
     const txt = rows.map(r => r.map(v => { const s = String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(",")).join("\n");
     const o = $("csvOut"); o.hidden = false; o.value = txt; o.select(); try { navigator.clipboard.writeText(txt).then(() => { flash(b, "コピーしました"); }, () => {}); } catch (_) {} return; }
   else if (act === "impRead") { try { const o = JSON.parse($("impText").value); if (o.format !== "doujin-shushi" || !o.data?.products) throw 0;
@@ -1225,6 +1277,8 @@ document.addEventListener("input", e => {
     document.querySelector('[data-out="starthint"]').textContent = auto ? "枚数から計算しています" : "枚数を入れないときは、ここに合計を入れます"; const cb = $("clrDenBtn"); if (cb) cb.disabled = !auto;
     save(); renderBand(); renderReg(); renderLog(); return; }
   if (kind === "item") { const x = IT(a); if (!x) return; x[b] = ["price", "low"].includes(b) ? numish(v) : v; S.cart.forEach(c => { if (c.id === a) { if (b === "name") c.name = v; if (b === "price") c.price = numish(v); } }); }
+  else if (kind === "memo") { S.memo = v; save(); return; }
+  else if (kind === "gift") { const g = GI(ev, a); if (!g) return; g[b] = b === "q" ? numish(v) : v; S.sample = false; save(); renderReg(); return; }
   else if (kind === "cons") { const c = CO(a); if (!c) return; c[b] = ["fee", "less"].includes(b) ? numish(v) : v; S.sample = false; save(); renderLog(); return; }
   else if (kind === "stock") { if (v === "") delete ev.stock[a]; else ev.stock[a] = Number(v); const o = document.querySelector(`[data-out="rem:${a}"]`); const r = remain(ev, a, soldMap(ev)); if (o) o.textContent = r == null ? "―" : r; }
   else if (kind === "part") { const x = IT(a); if (!x) return; const q = n(v); x.parts = x.parts.filter(p => p.id !== b); if (q > 0) x.parts.push({ id: b, q }); x.parts.sort((p, q2) => S.items.findIndex(i => i.id === p.id) - S.items.findIndex(i => i.id === q2.id)); }
